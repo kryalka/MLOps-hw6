@@ -1,0 +1,348 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_OzonAlternatives" targetNamespace="urn:mlops-hw6:ozon-alternatives">
+  <bpmn:error id="Error_ML" name="Ошибка ML" errorCode="ML_ERROR" />
+  <bpmn:collaboration id="Collaboration_Ozon">
+    <bpmn:participant id="Participant_Ozon" name="Подбор замены в «Избранном» Ozon" processRef="Process_Ozon" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_Ozon" isExecutable="false" name="Подбор замены недоступному товару">
+    <bpmn:documentation>После показа карточек покупатель получает результат. Ветка разметки ждёт 24 часа и использует показы и добавления в корзину из Журнала рекомендаций.</bpmn:documentation>
+    <bpmn:laneSet id="Lanes_Ozon">
+      <bpmn:lane id="Lane_Buyer" name="Покупатель">
+        <bpmn:flowNodeRef>Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Click</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_App" name="Приложение Ozon">
+        <bpmn:flowNodeRef>Message</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Unavailable</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Show</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Split</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Shown</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Recommendations" name="Сервис рекомендаций">
+        <bpmn:flowNodeRef>Candidates</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Available</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Usable</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Fallback</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Deliver</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Ranking" name="ML-ранжирование">
+        <bpmn:flowNodeRef>Rank</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Timeout</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Failure</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Training" name="Переобучение">
+        <bpmn:flowNodeRef>Window</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Labels</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Labeled</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start" name="Товара нет в наличии">
+      <bpmn:outgoing>Flow_Start</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Click" name="Нажать «Похожие»">
+      <bpmn:incoming>Flow_Start</bpmn:incoming>
+      <bpmn:outgoing>Flow_Click</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="Candidates" name="Подобрать доступных кандидатов">
+      <bpmn:incoming>Flow_Click</bpmn:incoming>
+      <bpmn:outgoing>Flow_CheckCandidates</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Available" name="Есть кандидаты?" default="Flow_NoCandidates">
+      <bpmn:incoming>Flow_CheckCandidates</bpmn:incoming>
+      <bpmn:outgoing>Flow_NoCandidates</bpmn:outgoing>
+      <bpmn:outgoing>Flow_UseML</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Message" name="Показать сообщение">
+      <bpmn:incoming>Flow_NoCandidates</bpmn:incoming>
+      <bpmn:outgoing>Flow_NoResults</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="Unavailable" name="Подборка недоступна">
+      <bpmn:incoming>Flow_NoResults</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Rank" name="Оценить кандидатов в ML-ранжировании">
+      <bpmn:incoming>Flow_UseML</bpmn:incoming>
+      <bpmn:outgoing>Flow_Scores</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:boundaryEvent id="Timeout" name="150 мс" attachedToRef="Rank" cancelActivity="true">
+      <bpmn:outgoing>Flow_Timeout</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="Timer_Timeout">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT0.15S</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="Failure" name="Ошибка ML" attachedToRef="Rank" cancelActivity="true">
+      <bpmn:outgoing>Flow_Error</bpmn:outgoing>
+      <bpmn:errorEventDefinition id="Catch_ML_Error" errorRef="Error_ML" />
+    </bpmn:boundaryEvent>
+    <bpmn:exclusiveGateway id="Usable" name="Ответ ML подходит?" default="Flow_LowScores">
+      <bpmn:incoming>Flow_Scores</bpmn:incoming>
+      <bpmn:outgoing>Flow_UseScores</bpmn:outgoing>
+      <bpmn:outgoing>Flow_LowScores</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Fallback" name="Отсортировать аналоги по близости цены">
+      <bpmn:incoming>Flow_Timeout</bpmn:incoming>
+      <bpmn:incoming>Flow_Error</bpmn:incoming>
+      <bpmn:incoming>Flow_LowScores</bpmn:incoming>
+      <bpmn:outgoing>Flow_RuleResult</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Deliver" name="Вернуть до пяти аналогов">
+      <bpmn:incoming>Flow_UseScores</bpmn:incoming>
+      <bpmn:incoming>Flow_RuleResult</bpmn:incoming>
+      <bpmn:outgoing>Flow_Result</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:task id="Show" name="Показать карточки">
+      <bpmn:incoming>Flow_Result</bpmn:incoming>
+      <bpmn:outgoing>Flow_Present</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:parallelGateway id="Split">
+      <bpmn:incoming>Flow_Present</bpmn:incoming>
+      <bpmn:outgoing>Flow_Presented</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Feedback</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:endEvent id="Shown" name="Подборка показана">
+      <bpmn:incoming>Flow_Presented</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:intermediateCatchEvent id="Window" name="24 часа от показа">
+      <bpmn:incoming>Flow_Feedback</bpmn:incoming>
+      <bpmn:outgoing>Flow_Label</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="Timer_Window">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT24H</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:serviceTask id="Labels" name="Собрать метки по показам и корзине">
+      <bpmn:incoming>Flow_Label</bpmn:incoming>
+      <bpmn:outgoing>Flow_FeedbackReady</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="Labeled" name="Разметка готова">
+      <bpmn:incoming>Flow_FeedbackReady</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_Start" sourceRef="Start" targetRef="Click" />
+    <bpmn:sequenceFlow id="Flow_Click" sourceRef="Click" targetRef="Candidates" />
+    <bpmn:sequenceFlow id="Flow_CheckCandidates" sourceRef="Candidates" targetRef="Available" />
+    <bpmn:sequenceFlow id="Flow_NoCandidates" sourceRef="Available" targetRef="Message" name="Нет или сбой каталога" />
+    <bpmn:sequenceFlow id="Flow_NoResults" sourceRef="Message" targetRef="Unavailable" />
+    <bpmn:sequenceFlow id="Flow_UseML" sourceRef="Available" targetRef="Rank" name="Да">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">candidatesAvailable</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Scores" sourceRef="Rank" targetRef="Usable" name="Скоры и версия" />
+    <bpmn:sequenceFlow id="Flow_Timeout" sourceRef="Timeout" targetRef="Fallback" />
+    <bpmn:sequenceFlow id="Flow_Error" sourceRef="Failure" targetRef="Fallback" />
+    <bpmn:sequenceFlow id="Flow_UseScores" sourceRef="Usable" targetRef="Deliver" name="Да · скор ≥ 0,10">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">responseValid and maxScore &gt;= 0.10</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_LowScores" sourceRef="Usable" targetRef="Fallback" name="Нет" />
+    <bpmn:sequenceFlow id="Flow_RuleResult" sourceRef="Fallback" targetRef="Deliver" />
+    <bpmn:sequenceFlow id="Flow_Result" sourceRef="Deliver" targetRef="Show" />
+    <bpmn:sequenceFlow id="Flow_Present" sourceRef="Show" targetRef="Split" />
+    <bpmn:sequenceFlow id="Flow_Presented" sourceRef="Split" targetRef="Shown" />
+    <bpmn:sequenceFlow id="Flow_Feedback" sourceRef="Split" targetRef="Window" name="Показы карточек" />
+    <bpmn:sequenceFlow id="Flow_Label" sourceRef="Window" targetRef="Labels" />
+    <bpmn:sequenceFlow id="Flow_FeedbackReady" sourceRef="Labels" targetRef="Labeled" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram_Ozon">
+    <bpmndi:BPMNPlane id="Plane_Ozon" bpmnElement="Collaboration_Ozon">
+      <bpmndi:BPMNShape id="Shape_Participant_Ozon" bpmnElement="Participant_Ozon" isHorizontal="true">
+        <dc:Bounds x="30" y="32" width="2220" height="966" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Buyer" bpmnElement="Lane_Buyer" isHorizontal="true">
+        <dc:Bounds x="60" y="32" width="2190" height="126" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_App" bpmnElement="Lane_App" isHorizontal="true">
+        <dc:Bounds x="60" y="158" width="2190" height="196" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Recommendations" bpmnElement="Lane_Recommendations" isHorizontal="true">
+        <dc:Bounds x="60" y="354" width="2190" height="266" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Ranking" bpmnElement="Lane_Ranking" isHorizontal="true">
+        <dc:Bounds x="60" y="620" width="2190" height="238" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Training" bpmnElement="Lane_Training" isHorizontal="true">
+        <dc:Bounds x="60" y="858" width="2190" height="140" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Start" bpmnElement="Start">
+        <dc:Bounds x="95" y="77" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="65" y="118" width="100" height="26" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Click" bpmnElement="Click">
+        <dc:Bounds x="185" y="55" width="160" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Candidates" bpmnElement="Candidates">
+        <dc:Bounds x="410" y="397" width="160" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Available" bpmnElement="Available">
+        <dc:Bounds x="600" y="412" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="639" y="376" width="119" height="26" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Message" bpmnElement="Message">
+        <dc:Bounds x="735" y="175" width="163" height="74" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Unavailable" bpmnElement="Unavailable">
+        <dc:Bounds x="960" y="194" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="921" y="238" width="114" height="28" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rank" bpmnElement="Rank">
+        <dc:Bounds x="755" y="680" width="185" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Timeout" bpmnElement="Timeout">
+        <dc:Bounds x="793" y="742" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="740" y="773" width="60" height="24" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Failure" bpmnElement="Failure">
+        <dc:Bounds x="875" y="742" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="904" y="773" width="74" height="24" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Usable" bpmnElement="Usable">
+        <dc:Bounds x="1040" y="412" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="999" y="382" width="132" height="24" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Fallback" bpmnElement="Fallback">
+        <dc:Bounds x="1125" y="520" width="185" height="73" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Deliver" bpmnElement="Deliver">
+        <dc:Bounds x="1390" y="398" width="155" height="78" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Show" bpmnElement="Show">
+        <dc:Bounds x="1580" y="262" width="155" height="78" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Split" bpmnElement="Split">
+        <dc:Bounds x="1770" y="276" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Shown" bpmnElement="Shown">
+        <dc:Bounds x="1900" y="283" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1862" y="323" width="111" height="26" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Window" bpmnElement="Window">
+        <dc:Bounds x="1777" y="907" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1735" y="948" width="120" height="25" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Labels" bpmnElement="Labels">
+        <dc:Bounds x="1915" y="885" width="170" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Labeled" bpmnElement="Labeled">
+        <dc:Bounds x="2160" y="907" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2127" y="948" width="100" height="25" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_Flow_Start" bpmnElement="Flow_Start">
+        <di:waypoint x="131" y="95" />
+        <di:waypoint x="185" y="95" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_Click" bpmnElement="Flow_Click">
+        <di:waypoint x="345" y="95" />
+        <di:waypoint x="375" y="95" />
+        <di:waypoint x="375" y="437" />
+        <di:waypoint x="410" y="437" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_CheckCandidates" bpmnElement="Flow_CheckCandidates">
+        <di:waypoint x="570" y="437" />
+        <di:waypoint x="600" y="437" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_NoCandidates" bpmnElement="Flow_NoCandidates">
+        <di:waypoint x="625" y="412" />
+        <di:waypoint x="625" y="212" />
+        <di:waypoint x="735" y="212" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="633" y="176" width="97" height="30" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_NoResults" bpmnElement="Flow_NoResults">
+        <di:waypoint x="898" y="212" />
+        <di:waypoint x="960" y="212" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_UseML" bpmnElement="Flow_UseML">
+        <di:waypoint x="625" y="462" />
+        <di:waypoint x="625" y="720" />
+        <di:waypoint x="755" y="720" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="632" y="490" width="28" height="20" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_Scores" bpmnElement="Flow_Scores">
+        <di:waypoint x="940" y="720" />
+        <di:waypoint x="990" y="720" />
+        <di:waypoint x="990" y="437" />
+        <di:waypoint x="1040" y="437" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="906" y="631" width="78" height="28" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_Timeout" bpmnElement="Flow_Timeout">
+        <di:waypoint x="811" y="778" />
+        <di:waypoint x="811" y="830" />
+        <di:waypoint x="1270" y="830" />
+        <di:waypoint x="1270" y="593" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_Error" bpmnElement="Flow_Error">
+        <di:waypoint x="893" y="778" />
+        <di:waypoint x="893" y="803" />
+        <di:waypoint x="1160" y="803" />
+        <di:waypoint x="1160" y="593" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_UseScores" bpmnElement="Flow_UseScores">
+        <di:waypoint x="1090" y="437" />
+        <di:waypoint x="1390" y="437" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1167" y="409" width="130" height="23" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_LowScores" bpmnElement="Flow_LowScores">
+        <di:waypoint x="1065" y="462" />
+        <di:waypoint x="1065" y="556" />
+        <di:waypoint x="1125" y="556" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1071" y="479" width="28" height="20" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_RuleResult" bpmnElement="Flow_RuleResult">
+        <di:waypoint x="1310" y="556" />
+        <di:waypoint x="1467" y="556" />
+        <di:waypoint x="1467" y="476" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_Result" bpmnElement="Flow_Result">
+        <di:waypoint x="1545" y="437" />
+        <di:waypoint x="1562" y="437" />
+        <di:waypoint x="1562" y="301" />
+        <di:waypoint x="1580" y="301" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_Present" bpmnElement="Flow_Present">
+        <di:waypoint x="1735" y="301" />
+        <di:waypoint x="1770" y="301" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_Presented" bpmnElement="Flow_Presented">
+        <di:waypoint x="1820" y="301" />
+        <di:waypoint x="1900" y="301" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_Feedback" bpmnElement="Flow_Feedback">
+        <di:waypoint x="1795" y="326" />
+        <di:waypoint x="1795" y="907" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1804" y="597" width="112" height="22" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_Label" bpmnElement="Flow_Label">
+        <di:waypoint x="1813" y="925" />
+        <di:waypoint x="1915" y="925" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Flow_FeedbackReady" bpmnElement="Flow_FeedbackReady">
+        <di:waypoint x="2085" y="925" />
+        <di:waypoint x="2160" y="925" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
